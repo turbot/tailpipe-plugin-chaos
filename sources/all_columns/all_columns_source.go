@@ -4,9 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"time"
-
-	"golang.org/x/exp/rand"
 
 	"github.com/turbot/tailpipe-plugin-chaos/config"
 	"github.com/turbot/tailpipe-plugin-chaos/rows"
@@ -68,22 +67,22 @@ func (s *AllColumnsSource) Collect(ctx context.Context) error {
 func (s *AllColumnsSource) populateRowData(i int) *rows.AllColumns {
 	return &rows.AllColumns{
 		Id:        i,
-		SmallInt:  int16(rand.Intn(32767)),
-		Integer:   int32(rand.Int31()),
-		BigInt:    rand.Int63(),
-		UTinyInt:  uint8(rand.Intn(255)),
+		SmallInt:  int16(rand.IntN(32767)),
+		Integer:   int32(rand.Int32()),
+		BigInt:    rand.Int64(),
+		UTinyInt:  uint8(rand.IntN(255)),
 		UInteger:  rand.Uint32(),
 		UBigInt:   rand.Uint64(),
 		Float:     rand.Float32(),
 		Double:    rand.Float64(),
 		Decimal:   rand.Float64() * 100,
 		Varchar:   sources.RandomString(10),
-		Char:      string([]byte{byte(rand.Intn(26) + 65)}),
-		Boolean:   rand.Intn(2) == 0,
-		Date:      time.Now().AddDate(0, 0, rand.Intn(365)),
-		Timestamp: time.Now().Add(time.Duration(rand.Intn(86400)) * time.Second),
-		Interval:  fmt.Sprintf("%dh", rand.Intn(24)),
-		IntArray:  []int32{rand.Int31(), rand.Int31(), rand.Int31()},
+		Char:      string([]byte{byte(rand.IntN(26) + 65)}),
+		Boolean:   rand.IntN(2) == 0,
+		Date:      time.Now().AddDate(0, 0, rand.IntN(365)),
+		Timestamp: time.Now().Add(time.Duration(rand.IntN(86400)) * time.Second),
+		Interval:  fmt.Sprintf("%dh", rand.IntN(24)),
+		IntArray:  []int32{rand.Int32(), rand.Int32(), rand.Int32()},
 		CreatedAt: time.Now(),
 	}
 }
