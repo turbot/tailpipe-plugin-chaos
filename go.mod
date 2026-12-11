@@ -7,7 +7,6 @@ require (
 	github.com/rs/xid v1.5.0
 	github.com/turbot/go-kit v1.1.0
 	github.com/turbot/tailpipe-plugin-sdk v0.2.0-alpha.2
-	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f
 )
 
 require (
@@ -178,6 +177,7 @@ require (
 	go.uber.org/atomic v1.9.0 // indirect
 	go.uber.org/multierr v1.9.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
