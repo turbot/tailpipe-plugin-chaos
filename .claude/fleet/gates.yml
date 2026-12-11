@@ -1,0 +1,64 @@
+# What a change to the Tailpipe Chaos plugin must run and show before an agent's PR counts as done.
+#
+# Left out on purpose:
+# - `GOOS=linux` on lint, which some Go repos set: the plugin links DuckDB through cgo, and a cross
+#   build cannot compile it, so lint would fail to type-check.
+# - The acceptance tests (tests/acceptance, bats): they write partition files into the machine's own
+#   tailpipe config, collect into its data, and need the tailpipe CLI and the bats submodules. The
+#   plugin reads no live system (its sources make their own rows), so the unit tests are the proof.
+
+ci_is_proof: false
+
+never_run:
+  # Releases: a pushed v* tag publishes the plugin to the registry at once
+  - gh workflow run
+  - gh release
+  - git tag
+  - git push --tags
+  - git push origin --tags
+  - git push --follow-tags
+  - git push origin --follow-tags
+  - git push origin v*
+  - git push origin refs/tags*
+  - git push origin HEAD:refs/tags*
+  - git update-ref refs/tags*
+  - goreleaser
+  # Installs into the machine's own tailpipe install (~/.tailpipe)
+  - make
+  - tailpipe plugin install*
+  - tailpipe plugin update*
+  - tailpipe plugin uninstall*
+  # Writes collected rows into the machine's own tailpipe data
+  - tailpipe collect*
+  # Acceptance tests: they write partition files into the machine's own tailpipe config and collect
+  - tests/acceptance/run.sh*
+  - ./tests/acceptance/run.sh*
+  - bash tests/acceptance/run.sh*
+  - bash ./tests/acceptance/run.sh*
+  - tests/acceptance/lib/bats/bin/bats*
+  - bats
+  # Clears caches that every Go checkout on the machine shares
+  - go clean*
+
+checks:
+  build: {run: "go build ./...", cost: 1}
+  unit: {run: "go test -count=1 ./...", cost: 1}
+  lint:
+    run: 'd=$(mktemp -d) && trap ''rm -rf "$d"'' EXIT && GOBIN="$d" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 && "$d/golangci-lint" run --timeout=10m'
+    cost: 1
+
+kinds:
+  go:
+    paths: ["**/*.go", "go.mod", "go.sum"]
+    checks: [build, unit, lint]
+    show: [test]
+  workflows:
+    paths: [".github/**", ".goreleaser.yml", "Makefile", ".gitignore"]
+    show: [none]
+  docs:
+    paths: ["**/*.md", "docs/**", ".claude/**", "LICENSE"]
+    show: [none]
+  acceptance:
+    # The bats acceptance suite and its submodules: a run cannot execute it (see never_run)
+    paths: ["tests/**", ".gitmodules"]
+    show: [none]
