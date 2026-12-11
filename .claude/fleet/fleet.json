@@ -1,14 +1,31 @@
 {
+  "warm": "go mod download",
+  "warmProbe": "go.sum",
+  "platforms": ["darwin", "linux"],
+  "tools": ["go"],
   "secrets": {},
+  "merge": {
+    "personPaths": [
+      ".github/**",
+      ".claude/**",
+      "CLAUDE.md",
+      ".epics/*/epic.md",
+      ".epics/*/decisions.md",
+      ".epics/*/design/**",
+      ".goreleaser.yml"
+    ]
+  },
   "chores": {
     "security-audit": {
-      "off": true
+      "when": "tue week 3",
+      "areas": [
+        "synthetic row generation and the row_count setting read from partition config (sources)",
+        "date_time artifact extraction: JSON decoding of log files (tables/date_time)",
+        "test log generator that writes JSON files under a given folder (generate/main.go)",
+        "acceptance tests that write tailpipe config files and collect (tests/acceptance)",
+        "plugin entry point, table and source registration (chaos/plugin.go)"
+      ]
     },
-    "secret-scan": {
-      "off": true
-    },
-    "dependencies": {
-      "off": true
-    }
+    "secret-scan": { "off": true }
   }
 }
