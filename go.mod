@@ -7,6 +7,7 @@ toolchain go1.26.12
 require (
 	github.com/hashicorp/hcl/v2 v2.20.1
 	github.com/rs/xid v1.5.0
+	github.com/stretchr/testify v1.12.1
 	github.com/turbot/go-kit v1.3.0
 	github.com/turbot/tailpipe-plugin-sdk v0.11.0
 	golang.org/x/mod v0.38.0
@@ -147,7 +148,6 @@ require (
 	github.com/spf13/viper v1.19.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.7.0 // indirect
 	github.com/stevenle/topsort v0.2.0 // indirect
-	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/tklauser/go-sysconf v0.3.9 // indirect
 	github.com/tklauser/numcpus v0.3.0 // indirect
