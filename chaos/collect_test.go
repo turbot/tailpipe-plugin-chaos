@@ -70,9 +70,9 @@ func TestCollectEachTable(t *testing.T) {
 					require.NotEmpty(t, row[field], "row %d: %s", i, field)
 				}
 				require.Equal(t, tc.table, row["tp_table"], "row %d: tp_table", i)
-				// tp_partition comes from the SDK in v0.11.0: the tables no longer set it
+				// tp_partition comes from the SDK: no table sets it
 				require.Equal(t, "p1", row["tp_partition"], "row %d: tp_partition", i)
-				// tp_index went with the move to the DuckDB-free SDK
+				// tp_index went with the move to the DuckDB-free SDK: the tables no longer set it
 				require.NotContains(t, row, "tp_index", "row %d", i)
 			}
 		})
