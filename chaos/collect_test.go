@@ -91,7 +91,7 @@ func readJSONL(t *testing.T, dir string) []map[string]any {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		s := bufio.NewScanner(f)
 		s.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 		for s.Scan() {
