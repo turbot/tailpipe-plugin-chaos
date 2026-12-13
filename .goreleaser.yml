@@ -5,7 +5,12 @@ before:
     - go mod tidy
 builds:
   - env:
+      # Static binaries that run on any Linux whatever its glibc: the SDK needs no C toolchain, so cgo stays off.
       - CGO_ENABLED=0
+      # The Go version every release is built with. Keep it equal to go.mod's `toolchain` line. A runner
+      # with a newer Go than this would otherwise build the release with its own: the `toolchain` line
+      # only says "at least". The `release-build` check in test-pr.yml fails when the two differ.
+      - GOTOOLCHAIN=go1.26.12
       - GO111MODULE=on
       - GOPRIVATE=github.com/turbot
     goos:
