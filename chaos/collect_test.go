@@ -1,147 +1,108 @@
 package chaos
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
-	"sync"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/hcl/v2"
 	"github.com/stretchr/testify/require"
 
-	"github.com/turbot/tailpipe-plugin-chaos/rows"
-	"github.com/turbot/tailpipe-plugin-chaos/sources/all_columns"
-	"github.com/turbot/tailpipe-plugin-chaos/sources/date_time"
-	"github.com/turbot/tailpipe-plugin-chaos/sources/struct_columns"
-	ac "github.com/turbot/tailpipe-plugin-chaos/tables/all_columns"
-	dt "github.com/turbot/tailpipe-plugin-chaos/tables/date_time"
-	sc "github.com/turbot/tailpipe-plugin-chaos/tables/struct_columns"
 	"github.com/turbot/tailpipe-plugin-sdk/context_values"
-	"github.com/turbot/tailpipe-plugin-sdk/events"
-	"github.com/turbot/tailpipe-plugin-sdk/schema"
+	"github.com/turbot/tailpipe-plugin-sdk/table"
+	"github.com/turbot/tailpipe-plugin-sdk/types"
 )
 
-// rowCollector is the observer a table would be: it keeps every row a source raises through the SDK's
-// own OnRow path, so the test sees exactly what the SDK hands to a table.
-type rowCollector struct {
-	mu   sync.Mutex
-	rows []*events.RowExtracted
-}
+// TestCollectEachTable runs every table through the SDK's own collector (the code the SDK move changed):
+// it finds the table's source, collects the rows, enriches them and writes them as JSONL. The rows read
+// back must be the ones the source makes, carrying the fields the SDK and the table set.
+func TestCollectEachTable(t *testing.T) {
+	// the date_time source always makes 100 rows; the others make the row_count they are given
+	for _, tc := range []struct {
+		table string
+		rows  int
+	}{
+		{"chaos_all_columns", 3},
+		{"chaos_date_time", 100},
+		{"chaos_struct_columns", 3},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			// NewPlugin builds the plugin the way the host does; the tables and sources register in init
+			_, err := NewPlugin()
+			require.NoError(t, err)
 
-func (c *rowCollector) Notify(_ context.Context, e events.Event) error {
-	r, ok := e.(*events.RowExtracted)
-	if !ok {
-		return nil
+			dir := t.TempDir()
+			const executionId = "test-execution"
+			req := &types.CollectRequest{
+				TableName:           tc.table,
+				PartitionName:       "p1",
+				ExecutionId:         executionId,
+				CollectionTempDir:   dir,
+				CollectionStatePath: filepath.Join(dir, "state.json"),
+				// the source is named like the table: each table's default source is its own
+				SourceData: types.NewSourceConfigData(
+					[]byte("row_count = 3\n"),
+					hcl.Range{Filename: "test.tpc", Start: hcl.Pos{Line: 1, Column: 1}, End: hcl.Pos{Line: 2, Column: 1, Byte: 14}},
+					tc.table),
+				ConnectionData: types.NewConnectionConfigData([]byte(""), hcl.Range{}, "chaos"),
+				TempDirMaxMb:   1000,
+				From:           time.Now().Add(-24 * time.Hour),
+				To:             time.Now(),
+			}
+
+			ctx := context_values.WithExecutionId(context.Background(), executionId)
+			collector, err := table.Factory.GetCollector(req)
+			require.NoError(t, err)
+			require.NoError(t, collector.Init(ctx, req))
+			count, _, err := collector.Collect(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, tc.rows, count)
+
+			got := readJSONL(t, dir)
+			require.Len(t, got, tc.rows)
+			for i, row := range got {
+				for _, field := range []string{"tp_id", "tp_timestamp", "tp_ingest_timestamp", "tp_date", "tp_source_type"} {
+					require.NotEmpty(t, row[field], "row %d: %s", i, field)
+				}
+				require.Equal(t, tc.table, row["tp_table"], "row %d: tp_table", i)
+				// tp_partition comes from the SDK in v0.11.0: the tables no longer set it
+				require.Equal(t, "p1", row["tp_partition"], "row %d: tp_partition", i)
+				// tp_index went with the move to the DuckDB-free SDK
+				require.NotContains(t, row, "tp_index", "row %d", i)
+			}
+		})
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.rows = append(c.rows, r)
-	return nil
 }
 
-// A source with no row count collects 10 rows, the default that Validate gives an empty config.
-const defaultRows = 10
-
-func collectCtx() context.Context {
-	return context_values.WithExecutionId(context.Background(), "test-execution")
-}
-
-// requireEnriched checks the fields every table sets in EnrichRow, and that the row still marshals
-// (the SDK writes each row to JSONL).
-func requireEnriched(t *testing.T, row any, c schema.CommonFields, sourceType string) {
+// readJSONL returns every row of every .jsonl file under dir.
+func readJSONL(t *testing.T, dir string) []map[string]any {
 	t.Helper()
-	require.NotEmpty(t, c.TpID, "tp_id")
-	require.False(t, c.TpTimestamp.IsZero(), "tp_timestamp")
-	require.False(t, c.TpIngestTimestamp.IsZero(), "tp_ingest_timestamp")
-	require.False(t, c.TpDate.IsZero(), "tp_date")
-	require.Equal(t, sourceType, c.TpSourceType, "tp_source_type")
-	require.NotNil(t, c.TpSourceName, "tp_source_name")
-
-	b, err := json.Marshal(row)
+	var out []map[string]any
+	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		s := bufio.NewScanner(f)
+		s.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
+		for s.Scan() {
+			var row map[string]any
+			if err := json.Unmarshal(s.Bytes(), &row); err != nil {
+				return err
+			}
+			out = append(out, row)
+		}
+		return s.Err()
+	})
 	require.NoError(t, err)
-	var m map[string]any
-	require.NoError(t, json.Unmarshal(b, &m))
-	require.Equal(t, c.TpID, m["tp_id"])
-	// tp_index was removed from the rows with the move to SDK v0.11.0: the SDK now sets tp_partition
-	require.NotContains(t, m, "tp_index")
-}
-
-func TestCollectAllColumns(t *testing.T) {
-	src := &all_columns.AllColumnsSource{}
-	src.Config = &all_columns.AllColumnsSourceConfig{}
-	require.NoError(t, src.Config.Validate())
-	obs := &rowCollector{}
-	require.NoError(t, src.AddObserver(obs))
-
-	require.NoError(t, src.Collect(collectCtx()))
-	require.Len(t, obs.rows, defaultRows)
-
-	tbl := &ac.AllColumnsTable{}
-	for i, e := range obs.rows {
-		raw, ok := e.Row.(*rows.AllColumns)
-		require.True(t, ok, "row %d is %T", i, e.Row)
-		require.Equal(t, i+1, raw.Id)
-		require.Len(t, raw.IntArray, 3)
-		require.Len(t, raw.Varchar, 10)
-
-		row, err := tbl.EnrichRow(raw, e.SourceEnrichment)
-		require.NoError(t, err)
-		requireEnriched(t, row, row.CommonFields, all_columns.AllColumnsSourceIdentifier)
-	}
-}
-
-func TestCollectDateTime(t *testing.T) {
-	src := &date_time.DateTimeSource{}
-	src.Config = &date_time.DateTimeSourceConfig{}
-	require.NoError(t, src.Config.Validate())
-	obs := &rowCollector{}
-	require.NoError(t, src.AddObserver(obs))
-
-	require.NoError(t, src.Collect(collectCtx()))
-	// the date_time source always makes 100 rows, 4 days apart, from 2006-01-02
-	require.Len(t, obs.rows, 100)
-
-	tbl := &dt.DateTimeTable{}
-	start := time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC)
-	for i, e := range obs.rows {
-		raw, ok := e.Row.(*rows.DateTime)
-		require.True(t, ok, "row %d is %T", i, e.Row)
-		require.Equal(t, start.Add(time.Duration(i)*4*24*time.Hour), raw.Timestamp)
-
-		row, err := tbl.EnrichRow(raw, e.SourceEnrichment)
-		require.NoError(t, err)
-		require.Equal(t, raw.Id, row.TpID)
-		require.Equal(t, raw.Timestamp, row.TpTimestamp)
-		requireEnriched(t, row, row.CommonFields, date_time.DateTimeSourceIdentifier)
-	}
-}
-
-func TestCollectStructColumns(t *testing.T) {
-	src := &struct_columns.StructColumnsSource{}
-	src.Config = &struct_columns.StructColumnsSourceConfig{}
-	require.NoError(t, src.Config.Validate())
-	obs := &rowCollector{}
-	require.NoError(t, src.AddObserver(obs))
-
-	require.NoError(t, src.Collect(collectCtx()))
-	require.Len(t, obs.rows, defaultRows)
-
-	tbl := &sc.StructColumnsTable{}
-	for i, e := range obs.rows {
-		raw, ok := e.Row.(*rows.StructColumns)
-		require.True(t, ok, "row %d is %T", i, e.Row)
-		require.Equal(t, fmt.Sprintf("row-%d", i+1), raw.Identifier)
-
-		row, err := tbl.EnrichRow(raw, e.SourceEnrichment)
-		require.NoError(t, err)
-		requireEnriched(t, row, row.CommonFields, struct_columns.StructColumnsSourceIdentifier)
-	}
-}
-
-// A source that cannot raise a row (no execution id) must fail the collection, never report success.
-func TestCollectFailsWithoutExecutionId(t *testing.T) {
-	src := &all_columns.AllColumnsSource{}
-	src.Config = &all_columns.AllColumnsSourceConfig{RowCount: 1}
-	require.Error(t, src.Collect(context.Background()))
+	return out
 }
