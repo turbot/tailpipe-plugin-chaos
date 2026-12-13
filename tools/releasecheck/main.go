@@ -142,7 +142,7 @@ func CheckBinary(path, pinned string) []string {
 	if err != nil {
 		return append(problems, fmt.Sprintf("not a Linux (ELF) binary: %v", err))
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return append(problems, dynamicLinking(f)...)
 }
 
