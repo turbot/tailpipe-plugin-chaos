@@ -1,7 +1,10 @@
 // Command releasecheck fails when a release binary is not what this plugin promises: a statically
 // linked Linux executable, built with cgo off, by the Go version go.mod's toolchain line pins.
 //
-// Usage: releasecheck [-gomod go.mod] <binary>...
+// Usage: releasecheck [-gomod go.mod] [-goreleaser .goreleaser.yml] <binary>...
+//
+// With no binary it checks only that .goreleaser.yml builds with cgo off and with the pinned Go
+// version, which needs no build. With binaries it checks them too.
 //
 // CI builds the release binaries the way a release does (goreleaser) and runs this on each one, so a
 // change that would make a release binary dynamic, or built by another Go version, fails before it
@@ -16,18 +19,16 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 
 	"golang.org/x/mod/modfile"
+	"gopkg.in/yaml.v3"
 )
 
 func main() {
 	goMod := flag.String("gomod", "go.mod", "the go.mod whose toolchain line is the pinned Go version")
+	goreleaser := flag.String("goreleaser", ".goreleaser.yml", "the release build config to check; empty to skip")
 	flag.Parse()
-
-	if flag.NArg() == 0 {
-		fmt.Fprintln(os.Stderr, "releasecheck: no binary given")
-		os.Exit(2)
-	}
 
 	data, err := os.ReadFile(*goMod)
 	if err != nil {
@@ -41,6 +42,21 @@ func main() {
 	}
 
 	failed := false
+	if *goreleaser != "" {
+		cfg, err := os.ReadFile(*goreleaser)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "releasecheck:", err)
+			os.Exit(2)
+		}
+		problems := CheckGoreleaser(cfg, pinned)
+		for _, p := range problems {
+			failed = true
+			fmt.Printf("FAIL %s: %s\n", *goreleaser, p)
+		}
+		if len(problems) == 0 {
+			fmt.Printf("ok   %s: cgo off, GOTOOLCHAIN=%s\n", *goreleaser, pinned)
+		}
+	}
 	for _, path := range flag.Args() {
 		problems := CheckBinary(path, pinned)
 		if len(problems) == 0 {
@@ -69,6 +85,42 @@ func PinnedToolchain(goMod []byte) (string, error) {
 		return "", errors.New("no toolchain line: pin the Go version with `go mod edit -toolchain=go<version>`")
 	}
 	return f.Toolchain.Name, nil
+}
+
+// CheckGoreleaser returns what is wrong with the release build config: every build that makes a
+// Linux binary must set CGO_ENABLED=0 and GOTOOLCHAIN to the pinned version, so the release is
+// static and built by the pinned Go whatever Go the release runner has.
+func CheckGoreleaser(config []byte, pinned string) []string {
+	var cfg struct {
+		Builds []struct {
+			ID   string   `yaml:"id"`
+			Env  []string `yaml:"env"`
+			Goos []string `yaml:"goos"`
+		} `yaml:"builds"`
+	}
+	if err := yaml.Unmarshal(config, &cfg); err != nil {
+		return []string{fmt.Sprintf("cannot read it: %v", err)}
+	}
+
+	var problems []string
+	linux := 0
+	for i, b := range cfg.Builds {
+		if !slices.Contains(b.Goos, "linux") {
+			continue
+		}
+		linux++
+		name := fmt.Sprintf("build %d (%s)", i+1, b.ID)
+		if !slices.Contains(b.Env, "CGO_ENABLED=0") {
+			problems = append(problems, name+": env must set CGO_ENABLED=0")
+		}
+		if !slices.Contains(b.Env, "GOTOOLCHAIN="+pinned) {
+			problems = append(problems, fmt.Sprintf("%s: env must set GOTOOLCHAIN=%s, the version go.mod pins", name, pinned))
+		}
+	}
+	if linux == 0 {
+		problems = append(problems, "no build makes a linux binary")
+	}
+	return problems
 }
 
 // CheckBinary returns what is wrong with one release binary, empty when it is as promised.

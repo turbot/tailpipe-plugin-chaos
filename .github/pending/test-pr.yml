@@ -72,7 +72,7 @@ jobs:
           set -- $(find dist -type f -path '*_linux_*' -name '*.plugin' | sort)
           echo "$@"
           [ "$#" -eq 2 ] || { echo "want the linux amd64 and arm64 binaries"; exit 1; }
-          go run ./tools/releasecheck -gomod go.mod "$@"
+          go run ./tools/releasecheck -gomod go.mod -goreleaser .goreleaser.yml "$@"
 
   test-pr:
     name: test-pr

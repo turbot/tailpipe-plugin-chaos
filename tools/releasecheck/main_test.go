@@ -35,6 +35,57 @@ func TestPinnedToolchain(t *testing.T) {
 	})
 }
 
+func TestCheckGoreleaser(t *testing.T) {
+	const good = `builds:
+  - id: tailpipe
+    env:
+      - CGO_ENABLED=0
+      - GOTOOLCHAIN=go1.26.12
+    goos: [linux, darwin]
+`
+	t.Run("cgo off and the pinned toolchain pass", func(t *testing.T) {
+		if problems := CheckGoreleaser([]byte(good), "go1.26.12"); len(problems) != 0 {
+			t.Fatalf("want none, got %v", problems)
+		}
+	})
+	t.Run("cgo not off fails", func(t *testing.T) {
+		cfg := strings.Replace(good, "CGO_ENABLED=0", "CGO_ENABLED=1", 1)
+		wantProblem(t, CheckGoreleaser([]byte(cfg), "go1.26.12"), "CGO_ENABLED=0")
+	})
+	t.Run("no cgo setting fails", func(t *testing.T) {
+		cfg := strings.Replace(good, "      - CGO_ENABLED=0\n", "", 1)
+		wantProblem(t, CheckGoreleaser([]byte(cfg), "go1.26.12"), "CGO_ENABLED=0")
+	})
+	t.Run("another toolchain than the pin fails", func(t *testing.T) {
+		wantProblem(t, CheckGoreleaser([]byte(good), "go1.26.13"), "GOTOOLCHAIN=go1.26.13")
+	})
+	t.Run("no toolchain setting fails", func(t *testing.T) {
+		cfg := strings.Replace(good, "      - GOTOOLCHAIN=go1.26.12\n", "", 1)
+		wantProblem(t, CheckGoreleaser([]byte(cfg), "go1.26.12"), "GOTOOLCHAIN=go1.26.12")
+	})
+	t.Run("a config with no linux build fails", func(t *testing.T) {
+		cfg := strings.Replace(good, "[linux, darwin]", "[darwin]", 1)
+		wantProblem(t, CheckGoreleaser([]byte(cfg), "go1.26.12"), "no build makes a linux binary")
+	})
+	t.Run("this repo's release config agrees with go.mod", func(t *testing.T) {
+		goMod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pinned, err := PinnedToolchain(goMod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := os.ReadFile(filepath.Join("..", "..", ".goreleaser.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problems := CheckGoreleaser(cfg, pinned); len(problems) != 0 {
+			t.Fatalf(".goreleaser.yml disagrees with go.mod's toolchain line: %v", problems)
+		}
+	})
+}
+
 func TestCheckBinary(t *testing.T) {
 	pinned := localGoVersion(t)
 
@@ -142,10 +193,10 @@ func syntheticELF(t *testing.T, progType elf.ProgType) *elf.File {
 	header := []any{
 		ident,
 		uint16(elf.ET_EXEC), uint16(elf.EM_X86_64), uint32(elf.EV_CURRENT),
-		uint64(0),      // entry
-		uint64(ehsize), // phoff
-		uint64(0),      // shoff
-		uint32(0),      // flags
+		uint64(0),                                 // entry
+		uint64(ehsize),                            // phoff
+		uint64(0),                                 // shoff
+		uint32(0),                                 // flags
 		uint16(ehsize), uint16(phsize), uint16(1), // ehsize, phentsize, phnum
 		uint16(64), uint16(0), uint16(0), // shentsize, shnum, shstrndx
 	}
