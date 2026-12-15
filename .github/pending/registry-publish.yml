@@ -1,0 +1,17 @@
+name: Build and Deploy OCI Image
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  registry_publish_workflow_ghcr:
+    uses: turbot/steampipe-workflows/.github/workflows/registry-publish-ghcr.yml@e4f1a3181638032f31ee181b06cd02b331de8259 # main
+    with:
+      releaseTimeout: 60m
+      pipeling: tailpipe
