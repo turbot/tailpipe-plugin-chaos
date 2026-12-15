@@ -62,20 +62,6 @@ func modelProblems(doc string) []string {
 	return problems
 }
 
-func readWorkflow(t *testing.T, path string) map[string]any {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return parseWorkflow(t, data)
-}
-
-func parseWorkflow(t *testing.T, data []byte) map[string]any {
-	t.Helper()
-	var wf map[string]any
-	require.NoError(t, yaml.Unmarshal(data, &wf))
-	return wf
-}
-
 func asMap(v any) map[string]any {
 	m, _ := v.(map[string]any)
 	return m
