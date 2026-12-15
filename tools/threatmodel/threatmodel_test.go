@@ -88,12 +88,21 @@ func testPRProblems(data []byte, raw string) []string {
 
 	for name, j := range asMap(wf["jobs"]) {
 		job := asMap(j)
-		if p := asMap(job["permissions"]); p != nil {
-			for scope, level := range p {
-				if level != "read" && level != "none" {
-					problems = append(problems, "test-pr.yml job "+name+" asks for "+scope+": "+toString(level))
-				}
+		// a job's permissions are a map of scopes, or one string such as write-all
+		if str, ok := job["permissions"].(string); ok {
+			problems = append(problems, "test-pr.yml job "+name+" sets permissions: "+str)
+		}
+		for scope, level := range asMap(job["permissions"]) {
+			if level != "read" && level != "none" {
+				problems = append(problems, "test-pr.yml job "+name+" asks for "+scope+": "+toString(level))
 			}
+		}
+		// a job that calls a reusable workflow is held to the same pin, and passes it no secrets
+		if uses, _ := job["uses"].(string); uses != "" && !pinnedAction.MatchString(uses) {
+			problems = append(problems, "test-pr.yml job "+name+" calls "+uses+", not pinned to a commit")
+		}
+		if _, ok := job["secrets"]; ok {
+			problems = append(problems, "test-pr.yml job "+name+" passes secrets to a workflow")
 		}
 		steps, _ := job["steps"].([]any)
 		for _, s := range steps {
@@ -266,6 +275,22 @@ jobs:
 		assert.Contains(t, got, "actions/checkout@v4, not pinned")
 		assert.Contains(t, got, "persist-credentials: false")
 		assert.NotContains(t, got, "setup-go")
+
+		jobLevel := `
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions: write-all
+    steps: []
+  b:
+    uses: someone/workflows/.github/workflows/x.yml@main
+    secrets: inherit
+`
+		got = strings.Join(testPRProblems([]byte(jobLevel), jobLevel), "\n")
+		assert.Contains(t, got, "job a sets permissions: write-all")
+		assert.Contains(t, got, "job b calls someone/workflows/.github/workflows/x.yml@main, not pinned")
+		assert.Contains(t, got, "job b passes secrets")
 
 		withSecret := `
 permissions:

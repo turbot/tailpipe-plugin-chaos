@@ -56,10 +56,11 @@ returns an error on input that is not valid JSON.
    every action it uses is pinned to a full commit SHA, so a moved tag in an action's repository
    cannot change what runs. It builds, runs the tests, lints, and builds the release binaries.
 3. **Build to binary: the static build check.** `tools/releasecheck` fails a pull request unless
-   the release binaries are statically linked, built with cgo off and built by the Go version that
+   the Linux release binaries are statically linked, built with cgo off and built by the Go version that
    `go.mod`'s `toolchain` line pins (`.goreleaser.yml` sets `CGO_ENABLED=0` and `GOTOOLCHAIN` to the
    same version). A change that adds a C dependency, or lets a different compiler build the
-   release, fails before it merges.
+   release, fails before it merges. The macOS binaries are built from the same config but the
+   check does not inspect them.
 4. **Dependencies to build: `go.sum`.** Every module version, direct and indirect, is pinned with
    a hash in `go.sum`, so a changed module fails the build rather than entering the binary.
    Dependabot raises the version bumps.
@@ -85,7 +86,7 @@ returns an error on input that is not valid JSON.
 ## Keeping this file true
 
 When a workflow, a control or an input changes, change this file with it. `tools/threatmodel`
-fails when this file is missing or lacks a section above, when a workflow or tool it names is gone,
+fails when this file is missing or does not name the assets, inputs and controls above, when a workflow or tool it names is gone,
 when `test-pr` loses its read-only token, its credential-free checkout or its commit-pinned
 actions, when the release workflow no longer runs on tags alone, or when plugin code opens a
 network listener.
