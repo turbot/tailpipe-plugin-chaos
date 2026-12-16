@@ -6,6 +6,13 @@
 // that job's token and every secret `secrets: inherit` passes it. The release job holds
 // `packages: write`, so such a change could publish a tampered plugin image.
 //
+// One exception, by name: a job that calls a reusable workflow of turbot/shipyard-workflows at
+// exactly `@v0` (shipyardV0). Shipyard's fixed files call it that way on purpose: one Shipyard
+// release moves `v0` for every repo that uses it, and only that release moves the tag, so pinning
+// it here to a SHA would hold this repo back from every Shipyard fix. The exception reaches no
+// further: that repo at any other ref, a step action from it, and every other repo still need a
+// full commit SHA, and `secrets: inherit` is refused on every job.
+//
 // Its test reads the workflows that will be live (Workflows) and fails on any problem, so `go test
 // ./...` in CI stops a change that brings either back.
 package workflowcheck
@@ -23,11 +30,16 @@ import (
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// shipyardV0 is the one `uses:` a job may call at a tag: a reusable workflow of
+// turbot/shipyard-workflows at exactly `v0` (see the package comment for why).
+var shipyardV0 = regexp.MustCompile(`^turbot/shipyard-workflows/\.github/workflows/[A-Za-z0-9_.-]+\.yml@v0$`)
+
 // Problems returns what is wrong with one workflow file, one line each: every `uses:` (a job's
 // reusable workflow or a step's action) that is not pinned to a full commit SHA with a trailing
 // comment naming the branch or tag it stands for, and every job with `secrets: inherit`. A local
-// action (`./…`) and a container image (`docker://…`) are not refs to another repo and pass. A
-// file with no jobs (a parked dependabot.yml, say) is no workflow and has none.
+// action (`./…`) and a container image (`docker://…`) are not refs to another repo and pass, and
+// so does a job's call of a Shipyard reusable workflow at `@v0` (shipyardV0). A file with no jobs
+// (a parked dependabot.yml, say) is no workflow and has none.
 func Problems(data []byte) ([]string, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -50,6 +62,9 @@ func Problems(data []byte) ([]string, error) {
 			key, val := job.Content[j], job.Content[j+1]
 			switch key.Value {
 			case "uses":
+				if val.Kind == yaml.ScalarNode && shipyardV0.MatchString(val.Value) {
+					continue
+				}
 				if p := usesProblem(key, val); p != "" {
 					problems = append(problems, fmt.Sprintf("job %s: %s", id, p))
 				}

@@ -69,6 +69,56 @@ func TestProblems(t *testing.T) {
 		wf := strings.Replace(pinnedRelease, " # main", "", 1)
 		wantProblem(t, wf, "no trailing comment naming the branch or tag")
 	})
+	t.Run("a job calling a Shipyard reusable workflow at v0 passes", func(t *testing.T) {
+		wantNone(t, shipyardJob("turbot/shipyard-workflows/.github/workflows/pr.yml@v0"))
+		wantNone(t, shipyardJob("turbot/shipyard-workflows/.github/workflows/router.yml@v0"))
+	})
+	// Only a job's call of turbot/shipyard-workflows at exactly v0 is let through by name; every
+	// other ref, place or repo still needs a full commit SHA.
+	for name, c := range map[string]struct{ wf, want string }{
+		"Shipyard at main fails": {
+			shipyardJob("turbot/shipyard-workflows/.github/workflows/pr.yml@main"),
+			`job release: uses turbot/shipyard-workflows/.github/workflows/pr.yml at "main"`,
+		},
+		"Shipyard at v1 fails": {
+			shipyardJob("turbot/shipyard-workflows/.github/workflows/pr.yml@v1"),
+			`job release: uses turbot/shipyard-workflows/.github/workflows/pr.yml at "v1"`,
+		},
+		"Shipyard at a tag that starts with v0 fails": {
+			shipyardJob("turbot/shipyard-workflows/.github/workflows/pr.yml@v0.1"),
+			`at "v0.1"`,
+		},
+		"a step action from Shipyard at v0 fails": {
+			"jobs:\n  a:\n    steps:\n      - uses: turbot/shipyard-workflows/.github/actions/setup@v0\n",
+			`job a step 1: uses turbot/shipyard-workflows/.github/actions/setup at "v0"`,
+		},
+		"a step naming a Shipyard workflow file at v0 fails": {
+			"jobs:\n  a:\n    steps:\n      - uses: turbot/shipyard-workflows/.github/workflows/pr.yml@v0\n",
+			`job a step 1: uses turbot/shipyard-workflows/.github/workflows/pr.yml at "v0"`,
+		},
+		"another repo's reusable workflow at v0 fails": {
+			shipyardJob("turbot/steampipe-workflows/.github/workflows/pr.yml@v0"),
+			`job release: uses turbot/steampipe-workflows/.github/workflows/pr.yml at "v0"`,
+		},
+		"a repo whose name starts with shipyard-workflows at v0 fails": {
+			shipyardJob("turbot/shipyard-workflows-fork/.github/workflows/pr.yml@v0"),
+			`uses turbot/shipyard-workflows-fork/.github/workflows/pr.yml at "v0"`,
+		},
+		"another owner's shipyard-workflows at v0 fails": {
+			shipyardJob("someone/shipyard-workflows/.github/workflows/pr.yml@v0"),
+			`uses someone/shipyard-workflows/.github/workflows/pr.yml at "v0"`,
+		},
+		"a Shipyard file outside .github/workflows at v0 fails": {
+			shipyardJob("turbot/shipyard-workflows/.github/workflows/sub/pr.yml@v0"),
+			`uses turbot/shipyard-workflows/.github/workflows/sub/pr.yml at "v0"`,
+		},
+		"secrets: inherit on a Shipyard v0 call still fails": {
+			shipyardJob("turbot/shipyard-workflows/.github/workflows/router.yml@v0") + "    secrets: inherit\n",
+			"job release: secrets: inherit",
+		},
+	} {
+		t.Run(name, func(t *testing.T) { wantProblem(t, c.wf, c.want) })
+	}
 	t.Run("a workflow that is not YAML is an error", func(t *testing.T) {
 		if _, err := Problems([]byte("jobs: [")); err == nil {
 			t.Fatal("want a parse error")
@@ -132,6 +182,11 @@ func TestThisRepo(t *testing.T) {
 			t.Errorf("%s: %s", files[name], p)
 		}
 	}
+}
+
+// shipyardJob is a workflow whose one job calls uses, as Shipyard's fixed files do.
+func shipyardJob(uses string) string {
+	return "on: [push]\njobs:\n  release:\n    uses: " + uses + "\n"
 }
 
 func wantNone(t *testing.T, wf string) {
