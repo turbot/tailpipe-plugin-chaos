@@ -159,7 +159,8 @@ func TestWorkflows(t *testing.T) {
 }
 
 // This repo's workflows, as they will be once any parked copy is moved into place, call nothing at
-// a ref another repo can move and inherit no secrets. The release job is the one that matters: it
+// a ref another repo can move, save Shipyard's reusable workflows at v0, and inherit no secrets.
+// The release job is the one that matters: it
 // publishes the plugin image with packages: write.
 func TestThisRepo(t *testing.T) {
 	files, err := Workflows(filepath.Join("..", ".."))
