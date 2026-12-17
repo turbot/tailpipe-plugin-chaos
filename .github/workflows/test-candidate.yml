@@ -52,15 +52,6 @@ jobs:
           version: "~> v2"
           args: release --clean --snapshot --skip=publish --skip=validate --timeout=60m
 
-      # The Linux binaries must be static, built with cgo off, by the Go version go.mod's toolchain line pins: a release that is not
-      # holds here, before anything is published. The same check as test-pr.yml's release-build job.
-      - name: Check the Linux binaries
-        run: |
-          set -- $(find dist -type f -path '*_linux_*' -name '*.plugin' | sort)
-          echo "$@"
-          [ "$#" -eq 2 ] || { echo "want the linux amd64 and arm64 binaries"; exit 1; }
-          go run ./tools/releasecheck -gomod go.mod -goreleaser .goreleaser.yml "$@"
-
       # Every step above failed the job on a failure, so reaching here means the build, the tests and the snapshot passed. The record
       # judges a plugin by this run's `results` artifact. A snapshot makes the checksums file `.goreleaser.yml` names (here
       # `<project>_<version>_SHA256SUMS`); its digest stands for the build, and the commit's own is used where a snapshot made none.
