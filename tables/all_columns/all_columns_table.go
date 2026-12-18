@@ -45,14 +45,11 @@ func (c *AllColumnsTable) EnrichRow(row *rows.AllColumns, sourceEnrichmentFields
 
 	// id & Hive fields
 	row.TpID = xid.New().String()
-	row.TpIndex = row.TpID
 	row.TpDate = row.CreatedAt.Truncate(24 * time.Hour)
 
 	// Timestamps
 	row.TpTimestamp = row.CreatedAt
 	row.TpIngestTimestamp = time.Now()
-
-	slog.Debug(">> TpIndex", "index", row.TpIndex)
 
 	// Other Enrichment Fields
 	// if row.ActorIp != "" {

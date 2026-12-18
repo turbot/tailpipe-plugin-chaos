@@ -1,8 +1,8 @@
 # What a change to the Tailpipe Chaos plugin must run and show before an agent's PR counts as done.
 #
 # Left out on purpose:
-# - `GOOS=linux` on lint, which some Go repos set: the plugin links DuckDB through cgo, and a cross
-#   build cannot compile it, so lint would fail to type-check.
+# - `GOOS=linux` on lint, which some Go repos set: the plugin once linked DuckDB through cgo, and a
+#   cross build could not compile it. The SDK no longer links DuckDB, so this is only unneeded now.
 # - The acceptance tests (tests/acceptance, bats): they write partition files into the machine's own
 #   tailpipe config, collect into its data, and need the tailpipe CLI and the bats submodules. The
 #   plugin reads no live system (its sources make their own rows), so the unit tests are the proof.
