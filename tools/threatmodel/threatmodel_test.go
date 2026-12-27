@@ -39,6 +39,8 @@ var modelTerms = []string{
 	"generate/main.go",
 	// controls
 	"registry-publish.yml",
+	"shipyard-release.yml",
+	"shipyard-pr.yml",
 	"v*",
 	"test-pr",
 	"read-only",
@@ -129,7 +131,8 @@ func toString(v any) string {
 	return s
 }
 
-// releaseProblems checks the release workflow runs on version tags and nothing else.
+// releaseProblems checks the publish workflow runs on version tags and nothing else, with only the
+// permissions it needs, and calls the shared workflow at a commit, passing it no secrets.
 func releaseProblems(data []byte) []string {
 	var wf map[string]any
 	if err := yaml.Unmarshal(data, &wf); err != nil {
@@ -148,6 +151,39 @@ func releaseProblems(data []byte) []string {
 	for k := range push {
 		if k != "tags" {
 			problems = append(problems, "registry-publish.yml push trigger also filters on "+k)
+		}
+	}
+	perms := asMap(wf["permissions"])
+	if len(perms) != 2 || perms["contents"] != "read" || perms["packages"] != "write" {
+		problems = append(problems, "registry-publish.yml permissions are not exactly contents: read and packages: write")
+	}
+	for name, j := range asMap(wf["jobs"]) {
+		job := asMap(j)
+		if _, ok := job["permissions"]; ok {
+			problems = append(problems, "registry-publish.yml job "+name+" sets its own permissions")
+		}
+		if uses, _ := job["uses"].(string); uses != "" && !pinnedAction.MatchString(uses) {
+			problems = append(problems, "registry-publish.yml job "+name+" calls "+uses+", not pinned to a commit")
+		}
+	}
+	return append(problems, secretProblems("registry-publish.yml", data, true)...)
+}
+
+// secretProblems lists the jobs of a workflow that pass a called workflow every secret the
+// repository can see, or, where none is allowed, any secret at all.
+func secretProblems(file string, data []byte, noneAllowed bool) []string {
+	var wf map[string]any
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		return []string{file + " does not parse: " + err.Error()}
+	}
+	var problems []string
+	for name, j := range asMap(wf["jobs"]) {
+		secrets, ok := asMap(j)["secrets"]
+		switch {
+		case secrets == "inherit":
+			problems = append(problems, file+" job "+name+" passes secrets: inherit")
+		case ok && noneAllowed:
+			problems = append(problems, file+" job "+name+" passes secrets to a workflow")
 		}
 	}
 	return problems
@@ -224,6 +260,10 @@ func TestNamedControlsHold(t *testing.T) {
 	for _, p := range []string{
 		".github/workflows/registry-publish.yml",
 		".github/workflows/test-pr.yml",
+		".github/workflows/shipyard-pr.yml",
+		".github/workflows/shipyard-release.yml",
+		".github/workflows/test-candidate.yml",
+		".github/shipyard.yml",
 		"tools/releasecheck/main.go",
 		"go.sum",
 		"generate/main.go",
@@ -240,6 +280,16 @@ func TestNamedControlsHold(t *testing.T) {
 	release, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/registry-publish.yml"))
 	require.NoError(t, err)
 	assert.Empty(t, releaseProblems(release))
+
+	workflows, err := filepath.Glob(filepath.Join(repoRoot, ".github/workflows/*.y*ml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, workflows)
+	for _, p := range workflows {
+		data, err := os.ReadFile(p)
+		require.NoError(t, err)
+		file := filepath.Base(p)
+		assert.Empty(t, secretProblems(file, data, file == "shipyard-pr.yml"))
+	}
 
 	// test-pr runs the release check on the binaries it builds
 	assert.Contains(t, string(testPR), "./tools/releasecheck")
@@ -303,13 +353,39 @@ jobs:
 		assert.Contains(t, strings.Join(testPRProblems([]byte(withSecret), withSecret), "\n"), "reads a secret")
 	})
 
-	t.Run("a release that runs on a branch push or by hand fails", func(t *testing.T) {
-		onBranch := "on:\n  push:\n    tags: ['v*']\n    branches: [develop]\n"
-		assert.NotEmpty(t, releaseProblems([]byte(onBranch)))
-		byHand := "on:\n  push:\n    tags: ['v*']\n  workflow_dispatch:\n"
-		assert.NotEmpty(t, releaseProblems([]byte(byHand)))
-		noTags := "on:\n  push:\n    branches: [main]\n"
-		assert.NotEmpty(t, releaseProblems([]byte(noTags)))
+	t.Run("a publish that runs on more than tags or holds more than it needs fails", func(t *testing.T) {
+		good := `
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    uses: someone/workflows/.github/workflows/x.yml@0123456789012345678901234567890123456789
+`
+		assert.Empty(t, releaseProblems([]byte(good)))
+		for _, c := range []struct{ old, new, want string }{
+			{"tags: ['v*']", "tags: ['v*']\n    branches: [develop]", "also filters on branches"},
+			{"tags: ['v*']", "tags: ['v*']\n  workflow_dispatch:", "more than a push"},
+			{"tags: ['v*']", "branches: [main]", "does not run on tags"},
+			{"contents: read", "contents: write", "permissions are not exactly"},
+			{"@0123456789012345678901234567890123456789", "@main", "not pinned to a commit"},
+			{"  publish:", "  publish:\n    secrets: inherit", "passes secrets: inherit"},
+			{"  publish:", "  publish:\n    permissions: write-all", "sets its own permissions"},
+		} {
+			bad := strings.Replace(good, c.old, c.new, 1)
+			assert.Contains(t, strings.Join(releaseProblems([]byte(bad)), "\n"), c.want)
+		}
+	})
+
+	t.Run("a caller that inherits every secret fails", func(t *testing.T) {
+		inherit := []byte("jobs:\n  a:\n    secrets: inherit\n")
+		named := []byte("jobs:\n  a:\n    secrets:\n      KEY: ${{ secrets.KEY }}\n")
+		assert.NotEmpty(t, secretProblems("x.yml", inherit, false))
+		assert.Empty(t, secretProblems("x.yml", named, false))
+		assert.NotEmpty(t, secretProblems("x.yml", named, true))
 	})
 
 	t.Run("plugin code that opens a listener fails", func(t *testing.T) {
